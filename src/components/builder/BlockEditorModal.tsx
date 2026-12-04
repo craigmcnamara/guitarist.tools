@@ -291,7 +291,7 @@ export function BlockEditorModal({ block, onClose, onSave }: BlockEditorModalPro
                 aria-label="Load saved tab from My Tabs library"
               >
                 <option value="">Load from My Tabs…</option>
-                {library.tabs.map((t) => (
+                {library.tabs.filter((t) => t.bars.length > 0).map((t) => (
                   <option key={t.id} value={t.id}>
                     {formatTabOptionLabel(t.id)}
                   </option>

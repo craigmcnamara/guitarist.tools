@@ -6,6 +6,7 @@ import {
   type TabNote,
   type TabTrackRole,
 } from './tabModel';
+import type { ChordSheetSource } from './chordSheet';
 import {
   DEFAULT_GUITAR_TUNING_CONFIG,
   normalizeGuitarTuning,
@@ -57,6 +58,8 @@ export interface CustomTabDocument {
   capo?: number;
   /** Optional Auto Let Ring flag for the active track. */
   autoLetRing?: boolean;
+  /** Chords-over-lyrics chart (OnSong / ChordPro) shown alongside, or instead of, the tab. */
+  chordSheet?: ChordSheetSource;
   starred?: boolean;
   createdAt: string;
   updatedAt: string;

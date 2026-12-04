@@ -2,7 +2,9 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
+  type ChangeEvent,
   type DragEvent,
   type MouseEvent,
 } from 'react';
@@ -20,6 +22,8 @@ import {
   type TabFolder,
 } from '../domain/tabBuilder';
 import { findSongsFolder } from '../domain/tabLibraryMigration';
+import { CHORD_SHEET_FILE_ACCEPT, isChordSheetFileName } from '../domain/chordSheet';
+import { addChordSheetsToLibrary, type ChordSheetImportResult } from '../domain/chordSheetImport';
 import { recomputeBarsMidiForTuning } from '../domain/tabModel';
 import {
   addTrackToDocument,
@@ -42,7 +46,8 @@ import { useI18n } from '../i18n/useI18n';
 import { usePractice } from '../state/store';
 import { useNavigationGuard } from '../state/navigationGuard';
 import { useTabLibrary } from '../state/tabLibraryDb';
-import { Badge, Button, Card } from '../components/ui/Primitives';
+import { Badge, Button, Card, SegmentedControl } from '../components/ui/Primitives';
+import { ChordSheetView } from '../components/tabs/ChordSheetView';
 import { showAppToast } from '../components/ui/AppToast';
 import { TabTuningControl } from '../components/tabs/TabTuningControl';
 import { UploadTabModal } from '../components/tabs/UploadTabModal';
@@ -64,6 +69,8 @@ import { TabBuilderEditor } from '../components/tabBuilder/TabBuilderEditor';
 import { TabExportMenu } from '../components/tabBuilder/TabExportMenu';
 import { TrackStrip } from '../components/tabBuilder/TrackStrip';
 import styles from './TabBuilderPage.module.css';
+
+type SheetViewMode = 'sheet' | 'text' | 'tab';
 
 function formatFolderPath(folders: readonly TabFolder[], folderId: string | null): string {
   if (!folderId) return 'My Tabs';
@@ -158,6 +165,8 @@ export default function TabBuilderPage() {
   const [nameDraft, setNameDraft] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<DriveContextTarget | null>(null);
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
+  const chordSheetInputRef = useRef<HTMLInputElement | null>(null);
+  const [sheetView, setSheetView] = useState<{ tabId: string; mode: SheetViewMode } | null>(null);
 
   const songsFolderId = useMemo(
     () => findSongsFolder(library.folders)?.id ?? null,
@@ -216,6 +225,33 @@ export default function TabBuilderPage() {
     showAppToast({ tone: 'info', message: `Imported "${doc.title}" (${doc.bars.length} bars).` });
   };
 
+  const handleChordSheetFiles = async (e: ChangeEvent<HTMLInputElement>) => {
+    const picked = Array.from(e.target.files ?? []);
+    e.target.value = '';
+    const sheets = picked.filter((file) => isChordSheetFileName(file.name));
+    if (sheets.length === 0) {
+      if (picked.length > 0) showAppToast({ tone: 'info', message: t('tabs.importChordSheetsNone') });
+      return;
+    }
+    const files = await Promise.all(sheets.map(async (file) => ({ name: file.name, text: await file.text() })));
+    const folderId = currentFolderId ?? songsFolderId;
+    let result: ChordSheetImportResult | null = null;
+    commit((prev) => {
+      result = addChordSheetsToLibrary(prev, files, folderId, data.guitarTuning);
+      return result.library;
+    });
+    const done = result as ChordSheetImportResult | null;
+    if (!done) return;
+    const count = done.imported.length;
+    const skipped = done.skipped.length;
+    const parts = [
+      count === 1 ? t('tabs.importChordSheetsOne') : t('tabs.importChordSheetsMany', { count }),
+      ...(skipped > 0 ? [t('tabs.importChordSheetsSkipped', { count: skipped })] : []),
+    ];
+    if (count > 0) setActiveView({ kind: 'folder', folderId });
+    showAppToast({ tone: count > 0 ? 'success' : 'info', message: parts.join(' ') });
+  };
+
   const openCreateFolderModal = (parentId: string | null) => {
     setNameDraft('');
     setNameModal({ mode: 'create-folder', parentId });
@@ -267,9 +303,13 @@ export default function TabBuilderPage() {
   };
 
   const handleExportPdf = useCallback(async (doc: CustomTabDocument) => {
+    if (doc.bars.length === 0) {
+      showAppToast({ tone: 'info', message: t('tabs.noTabToExport') });
+      return;
+    }
     const { exportTabDocumentToPdf } = await import('../domain/pdf/exportTabPdf');
     await exportTabDocumentToPdf(customTabToPdfDocument(doc));
-  }, []);
+  }, [t]);
 
   const handleConfirmDelete = () => {
     if (!deleteTarget) return;
@@ -338,6 +378,13 @@ export default function TabBuilderPage() {
       .filter((t) => t.id !== activeTrack.id && isTrackAudible(t))
       .map((t) => ({ bars: t.bars, volume: t.volume ?? 0.85 }));
     const activeTrackMuted = !isTrackAudible(activeTrack);
+    const sheetSource = workingTab.chordSheet;
+    const viewMode: SheetViewMode = !sheetSource
+      ? 'tab'
+      : sheetView?.tabId === workingTab.id
+        ? sheetView.mode
+        : 'sheet';
+    const showTabEditor = viewMode === 'tab';
 
     const handleChangeActiveTabTuning = (nextTuning: GuitarTuningConfig) => {
       updateDraftTab((cur) => {
@@ -409,11 +456,13 @@ export default function TabBuilderPage() {
             </div>
 
             <div className={styles.editorHeaderRight}>
-              <TabExportMenu
-                onExportPdf={() => void handleExportPdf(workingTab)}
-                onExportMusicXml={handleExportMusicXml}
-                onCopyAscii={() => void handleCopyAscii()}
-              />
+              {showTabEditor && workingTab.bars.length > 0 && (
+                <TabExportMenu
+                  onExportPdf={() => void handleExportPdf(workingTab)}
+                  onExportMusicXml={handleExportMusicXml}
+                  onCopyAscii={() => void handleCopyAscii()}
+                />
+              )}
 
               {isDirty ? (
                 <>
@@ -438,7 +487,21 @@ export default function TabBuilderPage() {
           </div>
 
           <div className={styles.editorHeaderMeta}>
-            <TabTuningControl value={activeTabTuning} onChange={handleChangeActiveTabTuning} />
+            {sheetSource && (
+              <SegmentedControl<SheetViewMode>
+                ariaLabel={t('tabs.sheetViewLabel')}
+                value={viewMode}
+                onChange={(mode) => setSheetView({ tabId: workingTab.id, mode })}
+                options={[
+                  { value: 'sheet', label: t('tabs.viewSheet') },
+                  { value: 'text', label: t('tabs.viewText') },
+                  { value: 'tab', label: t('tabs.viewTab') },
+                ]}
+              />
+            )}
+            {showTabEditor && (
+              <TabTuningControl value={activeTabTuning} onChange={handleChangeActiveTabTuning} />
+            )}
 
             <label className={styles.folderPickerLabel}>
               <span>Folder</span>
@@ -458,6 +521,58 @@ export default function TabBuilderPage() {
           </div>
         </header>
 
+        {sheetSource && viewMode === 'sheet' && (
+          <ChordSheetView
+            source={sheetSource}
+            onChangeTranspose={(transpose) =>
+              updateDraftTab((cur) =>
+                cur.chordSheet ? { ...cur, chordSheet: { ...cur.chordSheet, transpose } } : cur,
+              )
+            }
+          />
+        )}
+
+        {sheetSource && viewMode === 'text' && (
+          <label className={styles.sheetTextField}>
+            <span className="sr-only">{t('tabs.sheetTextLabel')}</span>
+            <textarea
+              value={sheetSource.text}
+              spellCheck={false}
+              onChange={(e) => {
+                const text = e.target.value;
+                updateDraftTab((cur) =>
+                  cur.chordSheet ? { ...cur, chordSheet: { ...cur.chordSheet, text } } : cur,
+                );
+              }}
+            />
+          </label>
+        )}
+
+        {showTabEditor && sheetSource && activeTrack.bars.length === 0 && (
+          <Card className={styles.emptyFolderCard}>
+            <span className="material-symbols-outlined" aria-hidden="true">
+              queue_music
+            </span>
+            <p>{t('tabs.noTabYet')}</p>
+            <div className={styles.emptyActions}>
+              <Button
+                variant="primary"
+                size="sm"
+                icon="add"
+                onClick={() =>
+                  updateDraftTab((cur) =>
+                    updateActiveTrackBars(cur, createBlankTabDocument('', null, cur.bpm, activeTabTuning).bars),
+                  )
+                }
+              >
+                {t('tabs.addTab')}
+              </Button>
+            </div>
+          </Card>
+        )}
+
+        {showTabEditor && (!sheetSource || activeTrack.bars.length > 0) && (
+        <>
         <TrackStrip
           tracks={docTracks}
           activeTrackId={activeTrack.id}
@@ -513,6 +628,8 @@ export default function TabBuilderPage() {
             updateDraftTab((cur) => updateTrackProps(cur, activeTrack.id, { autoLetRing }))
           }
         />
+        </>
+        )}
       </div>
     );
   }
@@ -530,6 +647,23 @@ export default function TabBuilderPage() {
           <Button variant="secondary" size="sm" icon="upload_file" onClick={() => setUploadModalOpen(true)}>
             {t('tabs.uploadTab')}
           </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            icon="lyrics"
+            onClick={() => chordSheetInputRef.current?.click()}
+            title={t('tabs.importChordSheetsHint')}
+          >
+            {t('tabs.importChordSheets')}
+          </Button>
+          <input
+            ref={chordSheetInputRef}
+            type="file"
+            multiple
+            accept={CHORD_SHEET_FILE_ACCEPT}
+            hidden
+            onChange={(e) => void handleChordSheetFiles(e)}
+          />
           <Button variant="secondary" size="sm" icon="create_new_folder" onClick={() => openCreateFolderModal(currentFolderId)}>
             {t('tabs.newFolder')}
           </Button>
@@ -744,8 +878,13 @@ export default function TabBuilderPage() {
                       <Card className={styles.tabCard}>
                         <div className={styles.tabCardTop}>
                           <div className={styles.tabCardBadges}>
-                            <Badge tone="neutral">{doc.bars.length} bars</Badge>
-                            <Badge tone="neutral">{doc.bpm} BPM</Badge>
+                            {doc.chordSheet && <Badge tone="accent">{t('tabs.chordSheetBadge')}</Badge>}
+                            {(!doc.chordSheet || doc.bars.length > 0) && (
+                              <>
+                                <Badge tone="neutral">{doc.bars.length} bars</Badge>
+                                <Badge tone="neutral">{doc.bpm} BPM</Badge>
+                              </>
+                            )}
                             {doc.role && doc.role !== 'custom' && (
                               <Badge tone="accent">{doc.role}</Badge>
                             )}
@@ -797,15 +936,17 @@ export default function TabBuilderPage() {
                             <Button variant="primary" size="sm" icon="edit_note" onClick={() => openTabInEditor(doc.id)}>
                               {t('tabs.openAndEdit')}
                             </Button>
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              icon="picture_as_pdf"
-                              aria-label={`Export ${doc.title} as PDF`}
-                              onClick={() => void handleExportPdf(doc)}
-                            >
-                              PDF
-                            </Button>
+                            {doc.bars.length > 0 && (
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                icon="picture_as_pdf"
+                                aria-label={`Export ${doc.title} as PDF`}
+                                onClick={() => void handleExportPdf(doc)}
+                              >
+                                PDF
+                              </Button>
+                            )}
                           </div>
                           <span className={styles.dragHintTag}>{t('tabs.dragToMove')}</span>
                         </div>

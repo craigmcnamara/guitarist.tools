@@ -746,3 +746,24 @@
     margin: 0.2rem 0.35rem;
   }
 }
+
+@layer components {
+  .sheetTextField {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .sheetTextField textarea {
+    min-block-size: 60vh;
+    padding: var(--space-4);
+    font-family: var(--font-mono);
+    font-size: var(--text-sm);
+    line-height: 1.4;
+    white-space: pre;
+    color: var(--text-primary);
+    background: var(--surface-panel);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    resize: vertical;
+  }
+}

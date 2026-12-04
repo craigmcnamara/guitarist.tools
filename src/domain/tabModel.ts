@@ -185,7 +185,7 @@ export function getEffectiveBpmAtBar(
 
 const STRING_LINE_RE = /^\s*([a-gA-G][#b♯♭]?|[1-8])?\s*(?:[|:]+|(?=-{2,}))(.+)$/;
 
-function isLikelyTabLine(line: string): boolean {
+export function isLikelyTabLine(line: string): boolean {
   const m = STRING_LINE_RE.exec(line);
   if (!m) return false;
   const label = m[1];
